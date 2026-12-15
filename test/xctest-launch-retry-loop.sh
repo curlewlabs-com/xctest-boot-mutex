@@ -38,6 +38,9 @@ trap 'rm -rf "$TEST_TMPDIR" || echo "WARN: cleanup failed (test result unaffecte
 TMPDIR="$TEST_TMPDIR"
 RUNNER_TEMP="$TEST_TMPDIR"
 export TMPDIR RUNNER_TEMP
+# Each case sets the option itself, so one inherited from the caller cannot
+# change what a case means.
+unset XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT
 
 PASS=0
 FAIL=0
@@ -59,7 +62,8 @@ check_eq() {
 # The fake reads FAKE_PLAN, one word per attempt (deny, fail or pass; the last
 # word repeats), and counts its attempts in FAKE_COUNT. A word ending in +rec
 # writes the attempt's number to the record path the wrapper passed, as a
-# scheme post-action would. Each attempt's arguments are appended to FAKE_ARGS.
+# scheme post-action would. Each attempt appends its arguments to FAKE_ARGS,
+# one per line, so a path with spaces stays one argument.
 FAKE="$TEST_TMPDIR/fake-xcodebuild"
 cat >"$FAKE" <<'FAKE'
 #!/bin/sh
@@ -76,7 +80,7 @@ for arg in "$@"; do
     esac
     previous=$arg
 done
-printf '%s\n' "$*" >>"$FAKE_ARGS"
+printf '%s\n' "$@" >>"$FAKE_ARGS"
 if [ -n "$bundle" ] && [ -e "$bundle" ]; then
     echo "Existing file at -resultBundlePath \"$bundle\""
     exit 64
@@ -118,8 +122,15 @@ esac
 FAKE
 chmod +x "$FAKE"
 
-# Run the wrapper once; prints "<exit status> <attempts>".
+# Run the wrapper once; prints "<exit status> <attempts>". With a third
+# argument, the wrapper publishes attempt records to that path.
 run_case() {
+    if [ "$#" -gt 2 ]; then
+        XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT=$3
+        export XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT
+    else
+        unset XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT
+    fi
     FAKE_PLAN=$1
     FAKE_COUNT="$TEST_TMPDIR/count-$2"
     FAKE_ARGS="$TEST_TMPDIR/args-$2"
@@ -130,23 +141,29 @@ run_case() {
     echo "$_rc $(cat "$FAKE_COUNT")"
 }
 
-# 1 + 3. Two denials, then a pass: the cleared bundle lets each retry launch.
-check_eq "denial that clears" "0 3" "$(run_case "deny deny pass" clears)"
+# 1 + 3 + 5. Two denials, then a pass: the cleared bundle lets each retry
+# launch, and the passing attempt's record is the one published.
+check_eq "denial that clears" "0 3" \
+    "$(run_case "deny+rec deny+rec pass+rec" clears "$TEST_TMPDIR/clears.record")"
+check_eq "the passing attempt's record" "attempt 3" \
+    "$(cat "$TEST_TMPDIR/clears.record" 2>/dev/null)"
 
-# 2. Denied every time: the first attempt and its four retries, then the real
-# status.
-check_eq "denial that persists" "65 5" "$(run_case "deny" persists)"
+# 2 + 5. Denied every time: the first attempt and its four retries, then the
+# real status, the last attempt's result bundle and the last attempt's record.
+check_eq "denial that persists" "65 5" \
+    "$(run_case "deny+rec" persists "$TEST_TMPDIR/persists.record")"
 if [ -d "$TEST_TMPDIR/persists.xcresult" ]; then
     pass
 else
     fail "the last attempt's result bundle was deleted"
 fi
+check_eq "the exhausted attempt's record" "attempt 5" \
+    "$(cat "$TEST_TMPDIR/persists.record" 2>/dev/null)"
 
-# 4. A failing test: one attempt, its own status.
+# 4 + 6. A failing test, without the option: one attempt, its own status, and
+# no record path in the command.
 check_eq "real test failure" "65 1" "$(run_case "fail" real)"
-
-# 6. Without the option, no attempt is handed a record path.
-if grep -q XCTEST_LAUNCH_ATTEMPT_RECORD "$TEST_TMPDIR/args-clears"; then
+if grep -q '^XCTEST_LAUNCH_ATTEMPT_RECORD=' "$TEST_TMPDIR/args-real"; then
     fail "an attempt was handed a record path without the option"
 else
     pass
@@ -154,9 +171,8 @@ fi
 
 # 5. A denied attempt leaves a record and the final attempt, which passes,
 # leaves none: nothing is published.
-XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT="$TEST_TMPDIR/stale.record"
-export XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT
-check_eq "stale record, final pass" "0 2" "$(run_case "deny+rec pass" stale)"
+check_eq "stale record, final pass" "0 2" \
+    "$(run_case "deny+rec pass" stale "$TEST_TMPDIR/stale.record")"
 if [ -e "$TEST_TMPDIR/stale.record" ]; then
     fail "a retried attempt's record was published: $(cat "$TEST_TMPDIR/stale.record")"
 else
@@ -165,26 +181,29 @@ fi
 
 # 5. Each attempt leaves a record and the final one fails: its record is
 # published, and the wrapper returns its status.
-XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT="$TEST_TMPDIR/final.record"
-check_eq "final record, final failure" "65 2" "$(run_case "deny+rec fail+rec" final)"
-check_eq "the published record" "attempt 2" "$(cat "$TEST_TMPDIR/final.record" 2>/dev/null)"
+check_eq "final record, final failure" "65 2" \
+    "$(run_case "deny+rec fail+rec" final "$TEST_TMPDIR/final.record")"
+check_eq "the published record" "attempt 2" \
+    "$(cat "$TEST_TMPDIR/final.record" 2>/dev/null)"
 
 # 6. Every attempt was handed its own path outside the output, and the
 # wrapper removed them.
-paths=$(sed -n 's/.*XCTEST_LAUNCH_ATTEMPT_RECORD=\([^ ]*\).*/\1/p' "$TEST_TMPDIR/args-final")
-check_eq "a record path per attempt" "2" "$(printf '%s\n' "$paths" | sort -u | grep -c .)"
-case "$paths" in
-*final.record*) fail "an attempt was handed the output path itself" ;;
-*) pass ;;
-esac
-for path in $paths; do
+sed -n 's/^XCTEST_LAUNCH_ATTEMPT_RECORD=//p' "$TEST_TMPDIR/args-final" \
+    >"$TEST_TMPDIR/paths-final"
+check_eq "a record path per attempt" "2" \
+    "$(sort -u "$TEST_TMPDIR/paths-final" | grep -c .)"
+if grep -qxF "$TEST_TMPDIR/final.record" "$TEST_TMPDIR/paths-final"; then
+    fail "an attempt was handed the output path itself"
+else
+    pass
+fi
+while IFS= read -r path; do
     if [ -e "$path" ] || [ -e "$(dirname "$path")" ]; then
         fail "a private record path outlived the wrapper: $path"
     else
         pass
     fi
-done
-unset XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT
+done <"$TEST_TMPDIR/paths-final"
 
 echo ""
 if [ "$FAIL" -gt 0 ]; then

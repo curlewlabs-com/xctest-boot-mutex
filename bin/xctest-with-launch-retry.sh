@@ -56,7 +56,8 @@
 # status, so it alone publishes: the final attempt's record, if it left one, is
 # moved to the output path; a record from a retried attempt never is, so a
 # caller never reads a retried attempt's record as the run's. The private paths
-# are removed on exit.
+# are removed when the wrapper exits; a signal that kills it leaves them, as it
+# leaves the attempts' logs, under the same temporary base.
 #
 # The attempt count carries this, not the backoff. An attempt is a re-run of
 # the whole xcodebuild invocation, so it re-creates and re-boots the clone -
@@ -114,7 +115,7 @@ run_once() {
 # Only a terminal branch may make its own receipt visible to the caller.
 publish_attempt_record() {
     if [ -n "$ATTEMPT_RECORD_DIR" ] && [ -s "$ATTEMPT_RECORD_DIR/$attempt" ]; then
-        mv -f "$ATTEMPT_RECORD_DIR/$attempt" "$ATTEMPT_RECORD_OUTPUT" ||
+        mv -f -- "$ATTEMPT_RECORD_DIR/$attempt" "$ATTEMPT_RECORD_OUTPUT" ||
             echo "::warning::xctest launch-retry: could not publish the final attempt's post-action record" >&2
     fi
 }

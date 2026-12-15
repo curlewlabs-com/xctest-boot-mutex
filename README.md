@@ -188,8 +188,9 @@ wrapper alone knows which attempt supplied the exit status it returns, so it
 alone publishes: if that attempt left a non-empty record, the record is moved to
 the output path; a record from a retried attempt is never published, and if the
 final attempt left none, nothing is written there. The exit status is the final
-attempt's either way, and the private paths are removed when the wrapper exits.
-Without the setting, nothing is added to the xcodebuild command.
+attempt's either way. The private paths are removed when the wrapper exits; a
+signal that kills it leaves them under `RUNNER_TEMP` or `/tmp`, as it leaves the
+attempts' logs. Without the setting, nothing is added to the xcodebuild command.
 
 It also flags one failure it does not retry. If xcodebuild exits 134 on a
 `DVTiPhoneSimulator` assertion about a nil `launchSession`, it reports the
