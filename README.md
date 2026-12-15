@@ -123,12 +123,13 @@ lines are GitHub Actions annotations, which other systems print as plain text.
 
 ### Configuration
 
-| Variable                          | Default | Meaning                                                                                                                                                                                   |
-| --------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SIM_BOOT_ACQUIRE_TIMEOUT`        | `600`   | Seconds to wait for the lock before failing. `with-sim-boot-lock.sh` exports the resolved value to its command, so a long operation can set itself a shorter bound than its waiters have. |
-| `XCTEST_BOOT_MUTEX_HOOK`          | unset   | An executable the boot mutex calls at each lock transition (see below).                                                                                                                   |
-| `XCTEST_PARALLEL_TESTING_WORKERS` | `1`     | The parallel-testing width the retry wrapper passes to xcodebuild.                                                                                                                        |
-| `XCTEST_LAUNCH_EVENTS_FILE`       | unset   | The retry wrapper appends one line here for each infrastructure event it classifies.                                                                                                      |
+| Variable                              | Default | Meaning                                                                                                                                                                                   |
+| ------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SIM_BOOT_ACQUIRE_TIMEOUT`            | `600`   | Seconds to wait for the lock before failing. `with-sim-boot-lock.sh` exports the resolved value to its command, so a long operation can set itself a shorter bound than its waiters have. |
+| `XCTEST_BOOT_MUTEX_HOOK`              | unset   | An executable the boot mutex calls at each lock transition (see below).                                                                                                                   |
+| `XCTEST_PARALLEL_TESTING_WORKERS`     | `1`     | The parallel-testing width the retry wrapper passes to xcodebuild.                                                                                                                        |
+| `XCTEST_LAUNCH_EVENTS_FILE`           | unset   | The retry wrapper appends one line here for each infrastructure event it classifies.                                                                                                      |
+| `XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT` | unset   | The path where the retry wrapper publishes the final attempt's record (see below).                                                                                                        |
 
 The lock file is `$TMPDIR/xctest-sim-boot.<uid>.lock`, and it is not
 configurable: every holder on a host has to name the same file, and two that
@@ -178,6 +179,21 @@ prints a warning for every retry and a separate warning when it runs out of
 retries. Between attempts it deletes the
 caller's `-resultBundlePath`, because xcodebuild will not overwrite one. The
 bundle from the last attempt is kept.
+
+A scheme action, such as a test post-action, can leave a record of the attempt
+it ran in. Set `XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT` to a path that does not
+exist yet; anything already there is refused with a warning, never replaced. The
+path must be the caller's own and fresh, and named by no other output of the run
+or by another job; the wrapper does not police that. With the setting, each
+attempt gets its own private path, passed to xcodebuild as the build setting
+`XCTEST_LAUNCH_ATTEMPT_RECORD` for the action to write to. The wrapper alone
+knows which attempt supplied the exit status it returns, so it alone publishes:
+if that attempt left a non-empty record, the record is moved to the output path;
+a record from a retried attempt is never published, and if the final attempt
+left none, nothing is written there. The exit status is the final attempt's
+either way. The private paths are removed when the wrapper exits; a signal that
+kills it leaves them under `RUNNER_TEMP` or `/tmp`, as it leaves the attempts'
+logs. Without the setting, nothing is added to the xcodebuild command.
 
 It also flags one failure it does not retry. If xcodebuild exits 134 on a
 `DVTiPhoneSimulator` assertion about a nil `launchSession`, it reports the
