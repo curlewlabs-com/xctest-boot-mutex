@@ -22,6 +22,9 @@
 #      supplied the exit status.
 #   6. Each attempt's record path is private and gone when the wrapper exits,
 #      and a caller without the option gets the xcodebuild command it had.
+#   7. A directory at the output path is refused, not written into. A result
+#      bundle named at the same path would otherwise gain the record, and the
+#      caller would find a directory where it expected a record.
 
 set -eu
 
@@ -179,20 +182,20 @@ else
     pass
 fi
 
-# 5. Each attempt leaves a record and the final one fails: its record is
-# published, and the wrapper returns its status.
-check_eq "final record, final failure" "65 2" \
-    "$(run_case "deny+rec fail+rec" final "$TEST_TMPDIR/final.record")"
-check_eq "the published record" "attempt 2" \
+# 5. A single attempt that fails, with no retry: its own record is published
+# and the wrapper returns its status.
+check_eq "final record, no retry" "65 1" \
+    "$(run_case "fail+rec" final "$TEST_TMPDIR/final.record")"
+check_eq "the published record" "attempt 1" \
     "$(cat "$TEST_TMPDIR/final.record" 2>/dev/null)"
 
-# 6. Every attempt was handed its own path outside the output, and the
-# wrapper removed them.
-sed -n 's/^XCTEST_LAUNCH_ATTEMPT_RECORD=//p' "$TEST_TMPDIR/args-final" \
-    >"$TEST_TMPDIR/paths-final"
-check_eq "a record path per attempt" "2" \
-    "$(sort -u "$TEST_TMPDIR/paths-final" | grep -c .)"
-if grep -qxF "$TEST_TMPDIR/final.record" "$TEST_TMPDIR/paths-final"; then
+# 6. In the retried run above, every attempt was handed its own path outside
+# the output, and the wrapper removed them.
+sed -n 's/^XCTEST_LAUNCH_ATTEMPT_RECORD=//p' "$TEST_TMPDIR/args-clears" \
+    >"$TEST_TMPDIR/paths-clears"
+check_eq "a record path per attempt" "3" \
+    "$(sort -u "$TEST_TMPDIR/paths-clears" | grep -c .)"
+if grep -qxF "$TEST_TMPDIR/clears.record" "$TEST_TMPDIR/paths-clears"; then
     fail "an attempt was handed the output path itself"
 else
     pass
@@ -203,7 +206,22 @@ while IFS= read -r path; do
     else
         pass
     fi
-done <"$TEST_TMPDIR/paths-final"
+done <"$TEST_TMPDIR/paths-clears"
+
+# 7. The output path is the result bundle's, so a directory is there when the
+# record is published: refused with a warning, and the status kept.
+check_eq "directory at the output" "0 1" \
+    "$(run_case "pass+rec" collide "$TEST_TMPDIR/collide.xcresult")"
+if [ -e "$TEST_TMPDIR/collide.xcresult/1" ]; then
+    fail "the record was moved into the directory at the output path"
+else
+    pass
+fi
+if grep -q "is a directory" "$TEST_TMPDIR/collide.out"; then
+    pass
+else
+    fail "no warning that the output path is a directory"
+fi
 
 echo ""
 if [ "$FAIL" -gt 0 ]; then

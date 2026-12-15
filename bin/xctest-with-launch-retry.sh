@@ -115,8 +115,13 @@ run_once() {
 # Only a terminal branch may make its own receipt visible to the caller.
 publish_attempt_record() {
     if [ -n "$ATTEMPT_RECORD_DIR" ] && [ -s "$ATTEMPT_RECORD_DIR/$attempt" ]; then
-        mv -f -- "$ATTEMPT_RECORD_DIR/$attempt" "$ATTEMPT_RECORD_OUTPUT" ||
+        # mv into a directory would put the record inside it - a result bundle
+        # named at the same path, say - rather than at the path the caller reads.
+        if [ -d "$ATTEMPT_RECORD_OUTPUT" ]; then
+            echo "::warning::xctest launch-retry: not publishing the final attempt's post-action record: $ATTEMPT_RECORD_OUTPUT is a directory" >&2
+        elif ! mv -f -- "$ATTEMPT_RECORD_DIR/$attempt" "$ATTEMPT_RECORD_OUTPUT"; then
             echo "::warning::xctest launch-retry: could not publish the final attempt's post-action record" >&2
+        fi
     fi
 }
 
