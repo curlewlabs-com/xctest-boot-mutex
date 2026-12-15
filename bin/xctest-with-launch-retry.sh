@@ -43,10 +43,20 @@
 # still fire on the final, real failure.
 #
 # Config (env): XCTEST_PARALLEL_TESTING_WORKERS (optional positive-integer
-# override of the parallel-testing width, default 1) and
+# override of the parallel-testing width, default 1),
 # XCTEST_LAUNCH_EVENTS_FILE (optional; one line is appended per classified
-# infrastructure event, for a caller that measures them). The attempt count
+# infrastructure event, for a caller that measures them) and
+# XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT (optional; see below). The attempt count
 # (four retries) and the backoff between attempts (15s) are fixed.
+#
+# Attempt records: with XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT set, each attempt
+# gets its own private path, passed to xcodebuild as the build setting
+# XCTEST_LAUNCH_ATTEMPT_RECORD, where a scheme action may leave a record of
+# that attempt. Only the wrapper knows which attempt supplied the final exit
+# status, so it alone publishes: the final attempt's record, if it left one, is
+# moved to the output path; a record from a retried attempt never is, so a
+# caller never reads a retried attempt's record as the run's. The private paths
+# are removed on exit.
 #
 # The attempt count carries this, not the backoff. An attempt is a re-run of
 # the whole xcodebuild invocation, so it re-creates and re-boots the clone -
@@ -100,7 +110,17 @@ run_once() {
     rm -f "$_rc_file"
 }
 
+# An earlier attempt can reach its post-action before a retry stops.
+# Only a terminal branch may make its own receipt visible to the caller.
+publish_attempt_record() {
+    if [ -n "$ATTEMPT_RECORD_DIR" ] && [ -s "$ATTEMPT_RECORD_DIR/$attempt" ]; then
+        mv -f "$ATTEMPT_RECORD_DIR/$attempt" "$ATTEMPT_RECORD_OUTPUT" ||
+            echo "::warning::xctest launch-retry: could not publish the final attempt's post-action record" >&2
+    fi
+}
+
 cleanup() {
+    [ -z "$ATTEMPT_RECORD_DIR" ] || rm -rf "$ATTEMPT_RECORD_DIR" || true
     rm -f "$TMP_BASE"/xctest-launch-retry-"$$"-*.log \
         "$TMP_BASE"/xctest-launch-retry-"$$"-*.log.rc 2>/dev/null || true
 }
@@ -158,6 +178,14 @@ for _arg in "$@"; do
     _prev="$_arg"
 done
 
+ATTEMPT_RECORD_OUTPUT=${XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT:-}
+ATTEMPT_RECORD_DIR=""
+if [ -n "$ATTEMPT_RECORD_OUTPUT" ] &&
+    ! ATTEMPT_RECORD_DIR=$(mktemp -d "$TMP_BASE/xctest-attempt-records.XXXXXXXX"); then
+    ATTEMPT_RECORD_DIR=""
+    echo "::warning::xctest launch-retry: could not allocate private post-action records" >&2
+fi
+
 RUN_COMPLETE=0
 # The EXIT trap fails a run that would exit 0 before RUN_COMPLETE=1: macOS
 # /bin/sh can exit 0 after a `set -u` abort.
@@ -167,10 +195,15 @@ trap '_trap_rc=$?; [ "$RUN_COMPLETE" = 1 ] || [ "$_trap_rc" -ne 0 ] || _trap_rc=
 attempt=1
 while :; do
     LOG="$TMP_BASE/xctest-launch-retry-$$-$attempt.log"
-    run_once "$LOG" "$@"
+    if [ -n "$ATTEMPT_RECORD_DIR" ]; then
+        run_once "$LOG" "$@" "XCTEST_LAUNCH_ATTEMPT_RECORD=$ATTEMPT_RECORD_DIR/$attempt"
+    else
+        run_once "$LOG" "$@"
+    fi
     rc="$RUN_RC"
 
     if [ "$rc" -eq 0 ]; then
+        publish_attempt_record
         # A passing run with no per-case line leaves the zero-tests guard
         # nothing to read in this caller's output, so a denial after real test
         # work would be retried as the flake. Say so on the green run, before a
@@ -198,6 +231,7 @@ while :; do
             sleep "$BACKOFF_SECONDS"
             continue
         fi
+        publish_attempt_record
         # Exhausted: the transient denial persisted across every attempt. That
         # is no longer "a transient spike" - the host is under sustained
         # contention or a deeper simulator problem. Surface it distinctly and
@@ -209,6 +243,7 @@ while :; do
         exit 0
     fi
 
+    publish_attempt_record
     # Not a recognized transient launch denial - a real failure (assertion,
     # in-test crash, build error, a non-transient denial reason, or a boot-mutex
     # hard-failure). Propagate the exact exit code immediately, unretried.

@@ -17,6 +17,11 @@
 #      launch, and the retry never gets a real second try.
 #   4. A real test failure is not retried. A retry there would re-run a
 #      regression until it happened to pass.
+#   5. Only the final attempt's record is published. A record a retried attempt
+#      left would otherwise be read as the run's, though another attempt
+#      supplied the exit status.
+#   6. Each attempt's record path is private and gone when the wrapper exits,
+#      and a caller without the option gets the xcodebuild command it had.
 
 set -eu
 
@@ -52,18 +57,26 @@ check_eq() {
 }
 
 # The fake reads FAKE_PLAN, one word per attempt (deny, fail or pass; the last
-# word repeats), and counts its attempts in FAKE_COUNT.
+# word repeats), and counts its attempts in FAKE_COUNT. A word ending in +rec
+# writes the attempt's number to the record path the wrapper passed, as a
+# scheme post-action would. Each attempt's arguments are appended to FAKE_ARGS.
 FAKE="$TEST_TMPDIR/fake-xcodebuild"
 cat >"$FAKE" <<'FAKE'
 #!/bin/sh
 count=$(($(cat "$FAKE_COUNT" 2>/dev/null || echo 0) + 1))
 echo "$count" >"$FAKE_COUNT"
+attempt=$count
 bundle=""
+record=""
 previous=""
 for arg in "$@"; do
     [ "$previous" != "-resultBundlePath" ] || bundle=$arg
+    case "$arg" in
+    XCTEST_LAUNCH_ATTEMPT_RECORD=*) record=${arg#XCTEST_LAUNCH_ATTEMPT_RECORD=} ;;
+    esac
     previous=$arg
 done
+printf '%s\n' "$*" >>"$FAKE_ARGS"
 if [ -n "$bundle" ] && [ -e "$bundle" ]; then
     echo "Existing file at -resultBundlePath \"$bundle\""
     exit 64
@@ -78,6 +91,12 @@ while [ "$count" -gt 1 ] && [ "$#" -gt 1 ]; do
     count=$((count - 1))
 done
 echo "Testing started"
+case "$step" in
+*+rec)
+    [ -z "$record" ] || echo "attempt $attempt" >"$record"
+    step=${step%+rec}
+    ;;
+esac
 case "$step" in
 deny)
     echo "denied by service delegate (SBMainWorkspace) for reason: Busy (\"Application failed preflight checks\")"
@@ -103,7 +122,8 @@ chmod +x "$FAKE"
 run_case() {
     FAKE_PLAN=$1
     FAKE_COUNT="$TEST_TMPDIR/count-$2"
-    export FAKE_PLAN FAKE_COUNT
+    FAKE_ARGS="$TEST_TMPDIR/args-$2"
+    export FAKE_PLAN FAKE_COUNT FAKE_ARGS
     _rc=0
     "$SCRIPT" "$FAKE" test -resultBundlePath "$TEST_TMPDIR/$2.xcresult" \
         >"$TEST_TMPDIR/$2.out" 2>&1 || _rc=$?
@@ -124,6 +144,47 @@ fi
 
 # 4. A failing test: one attempt, its own status.
 check_eq "real test failure" "65 1" "$(run_case "fail" real)"
+
+# 6. Without the option, no attempt is handed a record path.
+if grep -q XCTEST_LAUNCH_ATTEMPT_RECORD "$TEST_TMPDIR/args-clears"; then
+    fail "an attempt was handed a record path without the option"
+else
+    pass
+fi
+
+# 5. A denied attempt leaves a record and the final attempt, which passes,
+# leaves none: nothing is published.
+XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT="$TEST_TMPDIR/stale.record"
+export XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT
+check_eq "stale record, final pass" "0 2" "$(run_case "deny+rec pass" stale)"
+if [ -e "$TEST_TMPDIR/stale.record" ]; then
+    fail "a retried attempt's record was published: $(cat "$TEST_TMPDIR/stale.record")"
+else
+    pass
+fi
+
+# 5. Each attempt leaves a record and the final one fails: its record is
+# published, and the wrapper returns its status.
+XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT="$TEST_TMPDIR/final.record"
+check_eq "final record, final failure" "65 2" "$(run_case "deny+rec fail+rec" final)"
+check_eq "the published record" "attempt 2" "$(cat "$TEST_TMPDIR/final.record" 2>/dev/null)"
+
+# 6. Every attempt was handed its own path outside the output, and the
+# wrapper removed them.
+paths=$(sed -n 's/.*XCTEST_LAUNCH_ATTEMPT_RECORD=\([^ ]*\).*/\1/p' "$TEST_TMPDIR/args-final")
+check_eq "a record path per attempt" "2" "$(printf '%s\n' "$paths" | sort -u | grep -c .)"
+case "$paths" in
+*final.record*) fail "an attempt was handed the output path itself" ;;
+*) pass ;;
+esac
+for path in $paths; do
+    if [ -e "$path" ] || [ -e "$(dirname "$path")" ]; then
+        fail "a private record path outlived the wrapper: $path"
+    else
+        pass
+    fi
+done
+unset XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT
 
 echo ""
 if [ "$FAIL" -gt 0 ]; then
