@@ -115,10 +115,11 @@ run_once() {
 # Only a terminal branch may make its own receipt visible to the caller.
 publish_attempt_record() {
     if [ -n "$ATTEMPT_RECORD_DIR" ] && [ -s "$ATTEMPT_RECORD_DIR/$attempt" ]; then
-        # mv into a directory would put the record inside it - a result bundle
-        # named at the same path, say - rather than at the path the caller reads.
-        if [ -d "$ATTEMPT_RECORD_OUTPUT" ]; then
-            echo "::warning::xctest launch-retry: not publishing the final attempt's post-action record: $ATTEMPT_RECORD_OUTPUT is a directory" >&2
+        # Never onto something already there: mv into a directory would put the
+        # record inside it (a result bundle named at the same path, say), and
+        # over a file would replace it (the launch-events file, say).
+        if [ -e "$ATTEMPT_RECORD_OUTPUT" ] || [ -L "$ATTEMPT_RECORD_OUTPUT" ]; then
+            echo "::warning::xctest launch-retry: not publishing the final attempt's post-action record: $ATTEMPT_RECORD_OUTPUT already exists" >&2
         elif ! mv -f -- "$ATTEMPT_RECORD_DIR/$attempt" "$ATTEMPT_RECORD_OUTPUT"; then
             echo "::warning::xctest launch-retry: could not publish the final attempt's post-action record" >&2
         fi
@@ -249,7 +250,6 @@ while :; do
         exit 0
     fi
 
-    publish_attempt_record
     # Not a recognized transient launch denial - a real failure (assertion,
     # in-test crash, build error, a non-transient denial reason, or a boot-mutex
     # hard-failure). Propagate the exact exit code immediately, unretried.
@@ -266,6 +266,8 @@ while :; do
     elif saw_springboard_launch_denial "$LOG"; then
         echo "::warning::xctest launch-retry: a SpringBoard launch denial was present but did not match a known transient signature (Busy/NotFound with zero tests run) - not retried. If this is a new transient infra variant, extend is_transient_launch_denial in xctest-with-launch-retry.sh." >&2
     fi
+    # After the event above, so a record never lands where the event goes.
+    publish_attempt_record
     rm -f "$LOG"
     [ "$rc" -eq 0 ] || exit "$rc"
     RUN_COMPLETE=1

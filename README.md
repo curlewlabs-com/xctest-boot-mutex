@@ -182,7 +182,7 @@ bundle from the last attempt is kept.
 
 A scheme action, such as a test post-action, can leave a record of the attempt
 it ran in. Set `XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT` to a path that does not
-exist yet (a directory there is refused with a warning), and each attempt gets its own private path, passed to xcodebuild as
+exist yet (anything already there is refused with a warning, never replaced), and each attempt gets its own private path, passed to xcodebuild as
 the build setting `XCTEST_LAUNCH_ATTEMPT_RECORD` for the action to write to. The
 wrapper alone knows which attempt supplied the exit status it returns, so it
 alone publishes: if that attempt left a non-empty record, the record is moved to

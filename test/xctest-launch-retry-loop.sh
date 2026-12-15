@@ -22,9 +22,11 @@
 #      supplied the exit status.
 #   6. Each attempt's record path is private and gone when the wrapper exits,
 #      and a caller without the option gets the xcodebuild command it had.
-#   7. A directory at the output path is refused, not written into. A result
-#      bundle named at the same path would otherwise gain the record, and the
-#      caller would find a directory where it expected a record.
+#   7. Anything already at the output path is refused, never written into or
+#      replaced: a result bundle or the launch-events file named at the same
+#      path would otherwise gain the record or lose its own contents.
+#   8. An empty record is no record. An action that opened the file and then
+#      failed must not leave the caller something that looks like a receipt.
 
 set -eu
 
@@ -62,10 +64,10 @@ check_eq() {
     fi
 }
 
-# The fake reads FAKE_PLAN, one word per attempt (deny, fail or pass; the last
+# The fake reads FAKE_PLAN, one word per attempt (deny, dvt, fail or pass; the last
 # word repeats), and counts its attempts in FAKE_COUNT. A word ending in +rec
 # writes the attempt's number to the record path the wrapper passed, as a
-# scheme post-action would. Each attempt appends its arguments to FAKE_ARGS,
+# scheme post-action would; one ending in +empty leaves that file empty. Each attempt appends its arguments to FAKE_ARGS,
 # one per line, so a path with spaces stays one argument.
 FAKE="$TEST_TMPDIR/fake-xcodebuild"
 cat >"$FAKE" <<'FAKE'
@@ -103,12 +105,22 @@ case "$step" in
     [ -z "$record" ] || echo "attempt $attempt" >"$record"
     step=${step%+rec}
     ;;
+*+empty)
+    [ -z "$record" ] || : >"$record"
+    step=${step%+empty}
+    ;;
 esac
 case "$step" in
 deny)
     echo "denied by service delegate (SBMainWorkspace) for reason: Busy (\"Application failed preflight checks\")"
     echo "** TEST EXECUTE FAILED **"
     exit 65
+    ;;
+dvt)
+    echo "DVTAssertions: ASSERTION FAILURE in DVTiOSFrameworks/IDEiOSSupportCore/DVTiPhoneSimulator.m:1"
+    echo "Details:  (launchSession) should not be nil."
+    echo "Method:   -installApplicationWithLaunchSession:error:"
+    exit 134
     ;;
 fail)
     echo "Test suite 'ATests' started on 'Clone 1 of iPhone'"
@@ -217,10 +229,40 @@ if [ -e "$TEST_TMPDIR/collide.xcresult/1" ]; then
 else
     pass
 fi
-if grep -q "is a directory" "$TEST_TMPDIR/collide.out"; then
+if grep -q "already exists" "$TEST_TMPDIR/collide.out"; then
     pass
 else
-    fail "no warning that the output path is a directory"
+    fail "no warning that the output path was occupied"
+fi
+
+# 7. The output path is also the launch-events file, which the denial wrote
+# before the passing attempt's record is published: the event log survives.
+XCTEST_LAUNCH_EVENTS_FILE="$TEST_TMPDIR/shared.path"
+export XCTEST_LAUNCH_EVENTS_FILE
+check_eq "events file at the output" "0 2" \
+    "$(run_case "deny+rec pass+rec" shared "$TEST_TMPDIR/shared.path")"
+unset XCTEST_LAUNCH_EVENTS_FILE
+check_eq "the event log kept" \
+    'springboard-launch-denial:Busy ("Application failed preflight checks")' \
+    "$(cat "$TEST_TMPDIR/shared.path" 2>/dev/null)"
+
+# 7. The same, on the failure branch that writes its event after the attempt:
+# an Xcode launch-session abort. The record is not appended to the events.
+XCTEST_LAUNCH_EVENTS_FILE="$TEST_TMPDIR/abort.path"
+export XCTEST_LAUNCH_EVENTS_FILE
+check_eq "events file at the output, abort" "134 1" \
+    "$(run_case "dvt+rec" abort "$TEST_TMPDIR/abort.path")"
+unset XCTEST_LAUNCH_EVENTS_FILE
+check_eq "the abort's event log kept" "dvt-launch-session-abort" \
+    "$(cat "$TEST_TMPDIR/abort.path" 2>/dev/null)"
+
+# 8. A single attempt that leaves an empty record: nothing is published.
+check_eq "empty record" "65 1" \
+    "$(run_case "fail+empty" empty "$TEST_TMPDIR/empty.record")"
+if [ -e "$TEST_TMPDIR/empty.record" ]; then
+    fail "an empty record was published"
+else
+    pass
 fi
 
 echo ""
