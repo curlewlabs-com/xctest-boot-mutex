@@ -182,15 +182,18 @@ bundle from the last attempt is kept.
 
 A scheme action, such as a test post-action, can leave a record of the attempt
 it ran in. Set `XCTEST_LAUNCH_ATTEMPT_RECORD_OUTPUT` to a path that does not
-exist yet (anything already there is refused with a warning, never replaced), and each attempt gets its own private path, passed to xcodebuild as
-the build setting `XCTEST_LAUNCH_ATTEMPT_RECORD` for the action to write to. The
-wrapper alone knows which attempt supplied the exit status it returns, so it
-alone publishes: if that attempt left a non-empty record, the record is moved to
-the output path; a record from a retried attempt is never published, and if the
-final attempt left none, nothing is written there. The exit status is the final
-attempt's either way. The private paths are removed when the wrapper exits; a
-signal that kills it leaves them under `RUNNER_TEMP` or `/tmp`, as it leaves the
-attempts' logs. Without the setting, nothing is added to the xcodebuild command.
+exist yet; anything already there is refused with a warning, never replaced. The
+path must be the caller's own and fresh, and named by no other output of the run
+or by another job; the wrapper does not police that. With the setting, each
+attempt gets its own private path, passed to xcodebuild as the build setting
+`XCTEST_LAUNCH_ATTEMPT_RECORD` for the action to write to. The wrapper alone
+knows which attempt supplied the exit status it returns, so it alone publishes:
+if that attempt left a non-empty record, the record is moved to the output path;
+a record from a retried attempt is never published, and if the final attempt
+left none, nothing is written there. The exit status is the final attempt's
+either way. The private paths are removed when the wrapper exits; a signal that
+kills it leaves them under `RUNNER_TEMP` or `/tmp`, as it leaves the attempts'
+logs. Without the setting, nothing is added to the xcodebuild command.
 
 It also flags one failure it does not retry. If xcodebuild exits 134 on a
 `DVTiPhoneSimulator` assertion about a nil `launchSession`, it reports the

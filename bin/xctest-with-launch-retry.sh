@@ -55,7 +55,9 @@
 # that attempt. Only the wrapper knows which attempt supplied the final exit
 # status, so it alone publishes: the final attempt's record, if it left one, is
 # moved to the output path; a record from a retried attempt never is, so a
-# caller never reads a retried attempt's record as the run's. The private paths
+# caller never reads a retried attempt's record as the run's. The output path
+# must be the caller's own and fresh, named by no other output or job; this
+# does not police that. The private paths
 # are removed when the wrapper exits; a signal that kills it leaves them, as it
 # leaves the attempts' logs, under the same temporary base.
 #
