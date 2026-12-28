@@ -105,7 +105,7 @@ cat >"$FIXTURES/tests.json" <<'JSON'
        "nodeIdentifier": "LoginTests/testAcceptsFreshToken()",
        "nodeIdentifierURL": "test://com.apple.xcode/App/AppTests/LoginTests/testAcceptsFreshToken",
        "result": "Passed"}]}]},
-  {"nodeType": "Unit test bundle", "name": "WidgetTests", "result": "Failed", "children": [
+  {"nodeType": "UI test bundle", "name": "WidgetTests", "result": "Failed", "children": [
     {"nodeType": "Test Suite", "name": "LoginTests", "result": "Failed", "children": [
       {"nodeType": "Test Case", "name": "testRejectsExpiredToken()",
        "nodeIdentifier": "LoginTests/testRejectsExpiredToken()",
