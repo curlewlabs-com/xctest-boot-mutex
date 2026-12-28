@@ -19,9 +19,10 @@ CoreSimulatorService:
   launch, in a run where no test case ran.
 - `bin/xctest-launch-classify.sh` holds the launch retry's classifiers, which
   the retry and its suite source.
-- `bin/print-xcresult-failures.sh` prints each failed test's assertion message
-  from an `.xcresult` bundle, along with what the app logged while that test
-  ran. `-quiet` drops both from the console.
+- `bin/print-xcresult-failures.sh` prints each failed test's first assertion
+  message from an `.xcresult` bundle, then every assertion message each failed
+  test recorded, along with what the app logged while that test ran. `-quiet`
+  drops all of it from the console.
 
 The scripts need `/bin/sh`, `lockf(1)` (macOS) or `flock(1)` (Linux), and the
 standard POSIX utilities. The xcresult printer also needs `xcrun` and `jq`. They
@@ -279,7 +280,9 @@ for suite in test/*.sh; do sh "$suite" || echo "FAILED: $suite"; done
 
 The suites use a real kernel lock in a temporary directory, so they can run on
 a Mac that is also a CI runner. A fake command stands in for xcodebuild, so no
-simulator is needed. CI runs them on Linux (flock) and macOS (lockf).
+simulator is needed, and one stands in for xcrun in the xcresult printer's
+suite, which needs `jq` as the printer does. CI runs them on Linux (flock) and
+macOS (lockf).
 
 ## Releases
 
