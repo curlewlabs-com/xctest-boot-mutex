@@ -8,8 +8,9 @@
 # so a red iOS run leaves no assertion text in the console or the CI job log.
 # Diagnosing it otherwise means opening the .xcresult bundle in Xcode, which on
 # a CI host means first getting the bundle off it. This reads the bundle
-# xcodebuild already wrote and prints each failure's test id and assertion
-# message (with file:line) inline at the point of failure.
+# xcodebuild already wrote and prints, inline at the point of failure, each
+# failed test's id with its first assertion message, then every assertion
+# message each failed test recorded.
 #
 # It also prints what the test host itself logged while each failing case ran.
 # The bundle captures the host app's stdout, but the job log carries only
@@ -70,6 +71,33 @@ failures=$(printf '%s\n' "$summary" | jq -r '
 }
 
 printf '\n-------- XCTest assertion failures --------\n%s\n-------------------------------------------\n' "$failures"
+
+# The summary above keeps only the first failure of each failed test, which
+# need not be the one that explains it. The test tree holds every assertion as
+# a Failure Message under its failed Test Case, so list them all here, each
+# test headed by its nodeIdentifierURL: that names the test target, where the
+# summary's Class/method() identifier can be shared by two targets. Nothing is
+# matched between the two lists, so the summary prints as it always has.
+tree=$(xcrun xcresulttool get test-results tests --path "$bundle" 2>/dev/null) || tree=''
+every=''
+if [ -n "$tree" ]; then
+    every=$(printf '%s\n' "$tree" | jq -r '
+        [ .. | objects | select(.nodeType? == "Test Case" and .result? == "Failed") ]
+        | if length == 0 then
+            "(the test tree names no failed test case)"
+        else
+            .[]
+            | "[FAIL] \(.nodeIdentifierURL // .nodeIdentifier // .name // "(unknown test)")\n"
+                + ([ .. | objects | select(.nodeType? == "Failure Message") | "    \(.name)" ]
+                   | if length == 0 then "    (no failure message recorded)" else join("\n") end)
+                + "\n"
+        end
+    ' 2>/dev/null) || every=''
+fi
+[ -n "$every" ] ||
+    every="(could not read the test tree - each test above shows its first failure only; open the bundle in Xcode: $bundle)"
+
+printf '\n-------- Every failure, per failed test --------\n%s\n-------------------------------------------\n' "$every"
 
 # The host's own stdout, sliced to each failing case. `--type action` is the
 # section that carries it; an Xcode that stops emitting it, or a run whose host
