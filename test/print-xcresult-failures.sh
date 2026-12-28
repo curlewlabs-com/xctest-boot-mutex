@@ -57,38 +57,41 @@ EOF
 PASSED=0
 FAILED=0
 
-expect() {
-    label=$1
-    output=$2
-    shift 2
-    for line in "$@"; do
-        if printf '%s\n' "$output" | grep -qxF -- "$line"; then
-            PASSED=$((PASSED + 1))
-        else
-            echo "FAIL: $label: missing line '$line'"
-            echo "$output" | sed 's/^/    | /'
-            FAILED=$((FAILED + 1))
-        fi
-    done
+# The lines between a section's title and its closing rule.
+section() {
+    printf '%s\n' "$2" | awk -v title="-------- $1 --------" '
+        $0 == title { inside = 1; next }
+        inside && /^-+$/ { exit }
+        inside { print }
+    '
 }
 
-refuse() {
+same() {
     label=$1
-    output=$2
-    text=$3
-    if printf '%s\n' "$output" | grep -qF -- "$text"; then
-        echo "FAIL: $label: unexpected '$text'"
-        echo "$output" | sed 's/^/    | /'
-        FAILED=$((FAILED + 1))
-    else
+    actual=$2
+    expected=$3
+    if [ "$actual" = "$expected" ]; then
         PASSED=$((PASSED + 1))
+    else
+        echo "FAIL: $label"
+        echo "  expected:"
+        printf '%s\n' "$expected" | sed 's/^/    | /'
+        echo "  actual:"
+        printf '%s\n' "$actual" | sed 's/^/    | /'
+        FAILED=$((FAILED + 1))
     fi
 }
 
+SUMMARY_SECTION='[FAIL] LoginTests/testRejectsExpiredToken()
+    XCTAssertEqual failed: ("200") is not equal to ("401")
+
+[FAIL] LoginTests/testRejectsExpiredToken()
+    XCTAssertTrue failed - widget token'
+
 # Two targets hold a LoginTests/testRejectsExpiredToken(); the app's copy
-# recorded two assertions. Each target's test is headed by its own
-# nodeIdentifierURL, and a test that passed is not listed.
-cat >"$FIXTURES/tests.json" <<'EOF'
+# recorded two assertions. Each target's failures are listed under its own
+# header, and a test that passed is not listed.
+cat >"$FIXTURES/tests.json" <<'JSON'
 {"testNodes": [{"nodeType": "Test Plan", "name": "App", "result": "Failed", "children": [
   {"nodeType": "Unit test bundle", "name": "AppTests", "result": "Failed", "children": [
     {"nodeType": "Test Suite", "name": "LoginTests", "result": "Failed", "children": [
@@ -109,35 +112,38 @@ cat >"$FIXTURES/tests.json" <<'EOF'
        "nodeIdentifierURL": "test://com.apple.xcode/App/WidgetTests/LoginTests/testRejectsExpiredToken",
        "result": "Failed", "children": [
         {"nodeType": "Failure Message", "name": "XCTAssertTrue failed - widget token"}]}]}]}]}]}
-EOF
+JSON
 out=$(sh "$SCRIPT" "$BUNDLE" 2>&1)
-expect "every failure" "$out" \
-    "[FAIL] test://com.apple.xcode/App/AppTests/LoginTests/testRejectsExpiredToken" \
-    '    XCTAssertEqual failed: ("200") is not equal to ("401")' \
-    '    XCTAssertEqual failed: ("2") is not equal to ("1")' \
-    "[FAIL] test://com.apple.xcode/App/WidgetTests/LoginTests/testRejectsExpiredToken" \
-    "    XCTAssertTrue failed - widget token"
-refuse "every failure" "$out" "testAcceptsFreshToken"
-refuse "every failure" "$out" "could not read the test tree"
-# The summary section is unchanged: it still prints each target's first failure.
-expect "summary kept" "$out" \
-    "[FAIL] LoginTests/testRejectsExpiredToken()" \
-    "    XCTAssertTrue failed - widget token"
+same "summary section is unchanged" "$(section "XCTest assertion failures" "$out")" "$SUMMARY_SECTION"
+same "every failure, under each target's URL" "$(section "Every failure, per failed test" "$out")" \
+'[FAIL] test://com.apple.xcode/App/AppTests/LoginTests/testRejectsExpiredToken
+    XCTAssertEqual failed: ("200") is not equal to ("401")
+    XCTAssertEqual failed: ("2") is not equal to ("1")
+
+[FAIL] test://com.apple.xcode/App/WidgetTests/LoginTests/testRejectsExpiredToken
+    XCTAssertTrue failed - widget token'
+
+# The schema leaves nodeIdentifierURL optional. Without it, each header still
+# names its target, from the test bundle the case sits in.
+jq 'walk(if type == "object" then del(.nodeIdentifierURL) else . end)' \
+    "$FIXTURES/tests.json" >"$FIXTURES/no-url.json"
+mv "$FIXTURES/no-url.json" "$FIXTURES/tests.json"
+out=$(sh "$SCRIPT" "$BUNDLE" 2>&1)
+same "every failure, under each target's bundle name" "$(section "Every failure, per failed test" "$out")" \
+'[FAIL] AppTests/LoginTests/testRejectsExpiredToken()
+    XCTAssertEqual failed: ("200") is not equal to ("401")
+    XCTAssertEqual failed: ("2") is not equal to ("1")
+
+[FAIL] WidgetTests/LoginTests/testRejectsExpiredToken()
+    XCTAssertTrue failed - widget token'
 
 # A tree the printer cannot read leaves the summary section as it was and says,
 # in the second section's place, that each test shows its first failure only.
 rm "$FIXTURES/tests.json"
 out=$(sh "$SCRIPT" "$BUNDLE" 2>&1)
-expect "unreadable tree" "$out" \
-    "[FAIL] LoginTests/testRejectsExpiredToken()" \
-    '    XCTAssertEqual failed: ("200") is not equal to ("401")'
-if printf '%s\n' "$out" | grep -qF "could not read the test tree - each test above shows its first failure only"; then
-    PASSED=$((PASSED + 1))
-else
-    echo "FAIL: unreadable tree: no note that each test shows its first failure only"
-    echo "$out" | sed 's/^/    | /'
-    FAILED=$((FAILED + 1))
-fi
+same "summary section is unchanged without a tree" "$(section "XCTest assertion failures" "$out")" "$SUMMARY_SECTION"
+same "unreadable tree" "$(section "Every failure, per failed test" "$out")" \
+"(could not read the test tree - each test above shows its first failure only; open the bundle in Xcode: $BUNDLE)"
 
 SUITE_COMPLETE=1
 echo ""

@@ -280,7 +280,9 @@ for suite in test/*.sh; do sh "$suite" || echo "FAILED: $suite"; done
 
 The suites use a real kernel lock in a temporary directory, so they can run on
 a Mac that is also a CI runner. A fake command stands in for xcodebuild, so no
-simulator is needed. CI runs them on Linux (flock) and macOS (lockf).
+simulator is needed, and one stands in for xcrun in the xcresult printer's
+suite, which needs `jq` as the printer does. CI runs them on Linux (flock) and
+macOS (lockf).
 
 ## Releases
 

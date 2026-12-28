@@ -41,6 +41,8 @@ front saves rework.
 
 ## Local checks
 
+The xcresult printer's suite needs `jq`, as the printer does.
+
 ```sh
 shellcheck -x bin/*.sh test/*.sh
 for suite in test/*.sh; do sh "$suite" || echo "FAILED: $suite"; done

@@ -75,20 +75,32 @@ printf '\n-------- XCTest assertion failures --------\n%s\n---------------------
 # The summary above keeps only the first failure of each failed test, which
 # need not be the one that explains it. The test tree holds every assertion as
 # a Failure Message under its failed Test Case, so list them all here, each
-# test headed by its nodeIdentifierURL: that names the test target, where the
-# summary's Class/method() identifier can be shared by two targets. Nothing is
-# matched between the two lists, so the summary prints as it always has.
+# test headed by an identifier that names its test target, since the summary's
+# Class/method() can be shared by two targets: the case's nodeIdentifierURL, or
+# where the tree leaves that out, the enclosing test bundle's name before its
+# nodeIdentifier. Nothing is matched between the two lists, so the summary
+# prints as it always has.
 tree=$(xcrun xcresulttool get test-results tests --path "$bundle" 2>/dev/null) || tree=''
 every=''
 if [ -n "$tree" ]; then
     every=$(printf '%s\n' "$tree" | jq -r '
-        [ .. | objects | select(.nodeType? == "Test Case" and .result? == "Failed") ]
+        . as $root
+        | [ paths(type == "object" and .nodeType? == "Test Case" and .result? == "Failed") ]
         | if length == 0 then
             "(the test tree names no failed test case)"
         else
             .[]
-            | "[FAIL] \(.nodeIdentifierURL // .nodeIdentifier // .name // "(unknown test)")\n"
-                + ([ .. | objects | select(.nodeType? == "Failure Message") | "    \(.name)" ]
+            | . as $path
+            | ($root | getpath($path)) as $case
+            | ([ range(0; $path | length) as $i
+                 | $root | getpath($path[0:$i])
+                 | objects
+                 | select(.nodeType? == "Unit test bundle" or .nodeType? == "UI test bundle")
+                 | .name ] | last) as $bundle
+            | "[FAIL] \($case.nodeIdentifierURL
+                // ((if $bundle then "\($bundle)/" else "" end)
+                    + ($case.nodeIdentifier // $case.name // "(unknown test)")))\n"
+                + ([ $case | .. | objects | select(.nodeType? == "Failure Message") | "    \(.name)" ]
                    | if length == 0 then "    (no failure message recorded)" else join("\n") end)
                 + "\n"
         end
