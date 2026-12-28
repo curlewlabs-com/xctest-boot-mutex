@@ -116,7 +116,7 @@ JSON
 out=$(sh "$SCRIPT" "$BUNDLE" 2>&1)
 same "summary section is unchanged" "$(section "XCTest assertion failures" "$out")" "$SUMMARY_SECTION"
 same "every failure, under each target's URL" "$(section "Every failure, per failed test" "$out")" \
-'[FAIL] test://com.apple.xcode/App/AppTests/LoginTests/testRejectsExpiredToken
+    '[FAIL] test://com.apple.xcode/App/AppTests/LoginTests/testRejectsExpiredToken
     XCTAssertEqual failed: ("200") is not equal to ("401")
     XCTAssertEqual failed: ("2") is not equal to ("1")
 
@@ -130,7 +130,7 @@ jq 'walk(if type == "object" then del(.nodeIdentifierURL) else . end)' \
 mv "$FIXTURES/no-url.json" "$FIXTURES/tests.json"
 out=$(sh "$SCRIPT" "$BUNDLE" 2>&1)
 same "every failure, under each target's bundle name" "$(section "Every failure, per failed test" "$out")" \
-'[FAIL] AppTests/LoginTests/testRejectsExpiredToken()
+    '[FAIL] AppTests/LoginTests/testRejectsExpiredToken()
     XCTAssertEqual failed: ("200") is not equal to ("401")
     XCTAssertEqual failed: ("2") is not equal to ("1")
 
@@ -143,9 +143,9 @@ rm "$FIXTURES/tests.json"
 out=$(sh "$SCRIPT" "$BUNDLE" 2>&1)
 same "summary section is unchanged without a tree" "$(section "XCTest assertion failures" "$out")" "$SUMMARY_SECTION"
 same "unreadable tree" "$(section "Every failure, per failed test" "$out")" \
-"(could not read the test tree - each test above shows its first failure only; open the bundle in Xcode: $BUNDLE)"
+    "(could not read the test tree - each test above shows its first failure only; open the bundle in Xcode: $BUNDLE)"
 
-SUITE_COMPLETE=1
 echo ""
 echo "print-xcresult-failures: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]
+SUITE_COMPLETE=1
